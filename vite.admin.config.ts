@@ -15,5 +15,5 @@ export default defineConfig({
     vibeDesign({ app: "linktree-admin", themeKey: "linktree-admin-theme" }),
   ],
   build: { outDir: "../../dist-admin", emptyOutDir: true },
-  server: { port: 5174, proxy: { "/api": "http://localhost:8083" } },
+  server: { port: 5174, proxy: { "/api/": "http://localhost:8083" } },
 });
