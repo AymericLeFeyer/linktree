@@ -1,13 +1,24 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { VibeToaster } from "vibe-design";
 import { App } from "./App.tsx";
 import "./index.css";
-import { initTheme } from "./theme.ts";
 
-initTheme();
+const qc = new QueryClient({
+  defaultOptions: {
+    queries: { staleTime: 30_000, retry: 1, refetchOnWindowFocus: false },
+  },
+});
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <QueryClientProvider client={qc}>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+      <VibeToaster />
+    </QueryClientProvider>
   </StrictMode>,
 );

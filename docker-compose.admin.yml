@@ -1,11 +1,22 @@
 # Interface d'admin du linktree — image publiée sur GHCR par la même pipeline.
 # À déployer comme stack Dockhand séparée (« linktree-admin »).
 #
-# Connexion par GitHub (device flow) : seuls les comptes ayant le droit
-# d'écriture sur le dépôt peuvent modifier les liens, et les commits sont faits
-# avec leur propre jeton. Rien d'autre à configurer que le Client ID (public) :
-#   GITHUB_CLIENT_ID  Client ID d'une OAuth App GitHub, case « Enable Device
-#                     Flow » cochée (github.com/settings/developers). Obligatoire.
+# Connexion par GitHub : seuls les comptes ayant le droit d'écriture sur le
+# dépôt peuvent modifier les liens, et les commits sont faits avec leur propre
+# jeton (jamais envoyé au navigateur : cookie HttpOnly chiffré AES-256-GCM, 8 h).
+#   GITHUB_CLIENT_ID      Client ID de l'OAuth App GitHub
+#                         (github.com/settings/developers). Obligatoire.
+#   GITHUB_CLIENT_SECRET  Secret de l'OAuth App. Avec APP_URL : bouton « Se
+#                         connecter avec GitHub » (Web Application Flow), sans
+#                         code à recopier. Absent : repli sur le Device Flow
+#                         (case « Enable Device Flow » cochée sur l'OAuth App).
+#   APP_URL               URL publique de l'admin, sans slash final. Sur l'OAuth
+#                         App, « Authorization callback URL » doit valoir
+#                         <APP_URL>/api/auth/callback, soit en prod
+#                         https://linktree-admin.lefeyer.fr/api/auth/callback
+#   SESSION_SECRET        Facultatif : clé du cookie de session
+#                         (openssl rand -base64 48). Absente : dérivée du secret
+#                         OAuth (HKDF). La changer déconnecte tout le monde.
 
 services:
   linktree-admin:
@@ -17,5 +28,8 @@ services:
       - "${LINKTREE_ADMIN_PORT:-8083}:8083"
     environment:
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?Client ID de l'OAuth App GitHub obligatoire}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      APP_URL: ${APP_URL:-https://linktree-admin.lefeyer.fr}
+      SESSION_SECRET: ${SESSION_SECRET:-}
       GITHUB_REPO: ${GITHUB_REPO:-AymericLeFeyer/linktree}
       GITHUB_BRANCH: ${GITHUB_BRANCH:-main}

@@ -13,7 +13,10 @@ const VALID = {
 let server: Server | undefined;
 afterEach(() => server?.close());
 
-async function start(overrides: Partial<AppDeps> = {}) {
+async function start(
+  overrides: Partial<AppDeps> = {},
+  mode: "device" | "web" = "device",
+) {
   const github = {
     getFile: vi.fn(async () => ({
       content: JSON.stringify(VALID),
@@ -23,6 +26,16 @@ async function start(overrides: Partial<AppDeps> = {}) {
     createFile: vi.fn(async () => ({ commit: "img1" })),
     fileExists: vi.fn(async () => true),
     workflowRun: vi.fn(async () => null),
+    commits: vi.fn(async () => [
+      {
+        sha: "c1",
+        message: "content: links",
+        author: "aymeric",
+        date: 1,
+        url: "u",
+      },
+    ]),
+    workflowRuns: vi.fn(async () => []),
   };
   const githubFor = vi.fn((token: string) => {
     void token;
@@ -30,6 +43,17 @@ async function start(overrides: Partial<AppDeps> = {}) {
   });
   const publisher = { state: null, track: vi.fn(async () => undefined) };
   const auth = {
+    mode: "device" as "device" | "web",
+    secureCookies: false,
+    authorizeUrl: vi.fn(
+      (state: string) =>
+        `https://github.com/login/oauth/authorize?state=${state}`,
+    ),
+    completeWebLogin: vi.fn(async () => ({
+      status: "ok" as "ok" | "forbidden",
+      cookie: "sid",
+      login: "aymeric",
+    })),
     startFlow: vi.fn(async () => ({
       flowId: "f1",
       userCode: "ABCD-1234",
@@ -39,7 +63,7 @@ async function start(overrides: Partial<AppDeps> = {}) {
     })),
     pollFlow: vi.fn(async () => ({
       status: "ok" as const,
-      sessionId: "sid",
+      cookie: "sid",
       login: "aymeric",
     })),
     session: vi.fn((id: string | undefined) =>
@@ -49,9 +73,11 @@ async function start(overrides: Partial<AppDeps> = {}) {
     ),
     logout: vi.fn(),
   };
+  auth.mode = mode;
+  auth.secureCookies = mode === "web";
   const app = createApp({
     githubFor,
-    auth,
+    auth: auth as unknown as AppDeps["auth"],
     publisher,
     info: { repo: "o/r", branch: "main", deploys: false },
     workflowFile: "release.yml",
@@ -200,5 +226,136 @@ describe("admin app", () => {
       body: JSON.stringify({ name: "a.png", data: "aGk=" }),
     });
     expect(res.status).toBe(401);
+  });
+
+  it("renvoie l'historique de links.json et les pipelines", async () => {
+    const { base, github } = await start();
+    const res = await fetch(`${base}/api/activity`, { headers: logged });
+    expect(await res.json()).toMatchObject({
+      commits: [{ sha: "c1" }],
+      runs: [],
+    });
+    expect(github.commits).toHaveBeenCalledWith("links.json");
+    expect(github.workflowRuns).toHaveBeenCalledWith("release.yml");
+    expect((await fetch(`${base}/api/activity`)).status).toBe(401);
+  });
+
+  it("annonce le mode de connexion", async () => {
+    const device = await start();
+    expect(await (await fetch(`${device.base}/api/info`)).json()).toMatchObject(
+      { auth: "device" },
+    );
+    server?.close();
+    const web = await start({}, "web");
+    expect(await (await fetch(`${web.base}/api/info`)).json()).toMatchObject({
+      auth: "web",
+    });
+  });
+});
+
+describe("connexion Web Application Flow", () => {
+  const noFollow = { redirect: "manual" } as const;
+  const cookies = (res: Response) => res.headers.getSetCookie();
+
+  async function login() {
+    const ctx = await start({}, "web");
+    const res = await fetch(`${ctx.base}/api/auth/login`, noFollow);
+    const location = res.headers.get("location") ?? "";
+    const state = new URL(location).searchParams.get("state") ?? "";
+    return { ...ctx, res, location, state };
+  }
+
+  const callback = (base: string, query: string, cookie?: string) =>
+    fetch(`${base}/api/auth/callback?${query}`, {
+      ...noFollow,
+      headers: cookie ? { Cookie: cookie } : {},
+    });
+
+  it("redirige vers GitHub avec un state gardé dans un cookie éphémère", async () => {
+    const { res, location, state } = await login();
+    expect(res.status).toBe(302);
+    expect(location).toContain("https://github.com/login/oauth/authorize");
+    expect(state.length).toBeGreaterThan(20);
+    const [cookie] = cookies(res);
+    expect(cookie).toContain(`linktree_admin_oauth_state=${state}`);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Lax");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("Max-Age=600");
+  });
+
+  it("ouvre la session au retour de GitHub", async () => {
+    const { base, state, auth } = await login();
+    const res = await callback(
+      base,
+      `code=c0de&state=${state}`,
+      `linktree_admin_oauth_state=${state}`,
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/");
+    expect(auth.completeWebLogin).toHaveBeenCalledWith("c0de");
+    const set = cookies(res);
+    expect(set.find((c) => c.startsWith("linktree_admin=sid"))).toMatch(
+      /HttpOnly.*SameSite=Lax.*Secure.*Max-Age=28800/,
+    );
+    expect(
+      set.find((c) => c.startsWith("linktree_admin_oauth_state=;")),
+    ).toContain("Max-Age=0");
+  });
+
+  it("refuse un state absent ou différent (CSRF)", async () => {
+    const { base, state, auth } = await login();
+    for (const cookie of [undefined, "linktree_admin_oauth_state=autre"]) {
+      const res = await callback(base, `code=c0de&state=${state}`, cookie);
+      expect(res.headers.get("location")).toBe("/?erreur=state");
+      expect(cookies(res).some((c) => c.startsWith("linktree_admin="))).toBe(
+        false,
+      );
+    }
+    expect(auth.completeWebLogin).not.toHaveBeenCalled();
+  });
+
+  it("ne crée pas de session sans droit d'écriture", async () => {
+    const { base, state, auth } = await login();
+    auth.completeWebLogin.mockResolvedValue({
+      status: "forbidden",
+      login: "intrus",
+    } as never);
+    const res = await callback(
+      base,
+      `code=c0de&state=${state}`,
+      `linktree_admin_oauth_state=${state}`,
+    );
+    expect(res.headers.get("location")).toBe("/?erreur=droits");
+    expect(cookies(res).some((c) => c.startsWith("linktree_admin="))).toBe(
+      false,
+    );
+  });
+
+  it("gère le refus sur GitHub et l'échec de l'échange", async () => {
+    const { base, state, auth } = await login();
+    const denied = await callback(base, "error=access_denied");
+    expect(denied.headers.get("location")).toBe("/?erreur=refus");
+    auth.completeWebLogin.mockRejectedValue(new Error("bad_verification_code"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failed = await callback(
+      base,
+      `code=c0de&state=${state}`,
+      `linktree_admin_oauth_state=${state}`,
+    );
+    expect(failed.headers.get("location")).toBe("/?erreur=connexion");
+  });
+
+  it("ferme le Device Flow quand le Web Flow est actif", async () => {
+    const { base, auth } = await start({}, "web");
+    const res = await fetch(`${base}/api/auth/device`, { method: "POST" });
+    expect(res.status).toBe(404);
+    expect(auth.startFlow).not.toHaveBeenCalled();
+  });
+
+  it("ferme le Web Flow en mode Device Flow", async () => {
+    const { base } = await start();
+    const res = await fetch(`${base}/api/auth/login`, noFollow);
+    expect(res.status).toBe(404);
   });
 });

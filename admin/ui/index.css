@@ -1,62 +1,45 @@
 @import "tailwindcss";
+@import "vibe-design/theme.css";
 
-/* Mode sombre piloté par data-theme (« système » = prefers-color-scheme, résolu dans theme.ts). */
-@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
-
-/* Mêmes teintes que le linktree (src/index.css), en deux thèmes. */
+/*
+  L'admin ne définit que ses couleurs de données (une famille = une couleur) ;
+  tout le reste vient de Vibe Design. Les états (bon, attention, erreur) restent
+  ceux du design system (--good, --warn, --bad).
+*/
 :root {
-  color-scheme: light;
-  --c-ink: #f3f6f8;
-  --c-ink-soft: #ffffff;
-  --c-ink-line: #d3dde4;
-  --c-fg: #0c1319;
-  --c-brand-bright: #2a6d94;
-  --c-danger: #b42318;
-  --c-warn: #a15c07;
-  --c-ok: #047857;
+  --c-link: #338ced; /* liens permanents */
+  --c-temp: #a77bf3; /* liens temporaires (date de fin) */
+  --c-social: #00a888; /* réseaux */
+  --c-featured: #e24d8b; /* liens à la une */
+}
+:root[data-theme="light"] {
+  --c-link: #257de0;
+  --c-temp: #7c4ddb;
+  --c-social: #00896f;
+  --c-featured: #d0457f;
+}
+@theme inline {
+  --color-link: var(--c-link);
+  --color-temp: var(--c-temp);
+  --color-social: var(--c-social);
+  --color-featured: var(--c-featured);
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --c-ink: #0c1319;
-  --c-ink-soft: #141f27;
-  --c-ink-line: #22323d;
-  --c-fg: #ffffff;
-  --c-brand-bright: #5fb6de;
-  --c-danger: #fca5a5;
-  --c-warn: #fcd34d;
-  --c-ok: #6ee7b7;
+/* Scan de l'arbre : balayage du radar et rotation lente de l'orbite des réseaux. */
+.tree-sweep {
+  animation: tree-turn 9s linear infinite;
 }
-
-@theme {
-  --font-sans: Figtree, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Bricolage Grotesque", Figtree, system-ui, sans-serif;
-
-  --color-brand: #398fba;
-  --color-brand-deep: #2a6d94;
-
-  --color-ink: var(--c-ink);
-  --color-ink-soft: var(--c-ink-soft);
-  --color-ink-line: var(--c-ink-line);
-  --color-fg: var(--c-fg);
-  --color-brand-bright: var(--c-brand-bright);
-  --color-danger: var(--c-danger);
-  --color-warn: var(--c-warn);
-  --color-ok: var(--c-ok);
+.tree-orbit {
+  animation: tree-turn 80s linear infinite;
 }
-
-@layer base {
-  html {
-    background-color: var(--color-ink);
+@keyframes tree-turn {
+  to {
+    transform: rotate(360deg);
   }
-
-  body {
-    @apply text-fg bg-ink font-sans antialiased;
-  }
-
-  h1,
-  h2,
-  h3 {
-    @apply font-display tracking-tight;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tree-sweep,
+  .tree-orbit {
+    animation: none;
   }
 }

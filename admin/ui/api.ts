@@ -5,12 +5,41 @@ export interface PublishState {
   step: "pipeline" | "deploy" | "done" | "error";
   message: string;
   runUrl?: string;
+  updatedAt?: number;
 }
 
 export interface Info {
   repo: string;
   branch: string;
   deploys: boolean;
+  /** `web` : bouton « Se connecter avec GitHub » ; `device` : code à recopier (repli). */
+  auth: "web" | "device";
+}
+
+export interface CommitInfo {
+  sha: string;
+  message: string;
+  author: string;
+  date: number;
+  url: string;
+}
+
+export interface RunInfo {
+  id: number;
+  status: string;
+  conclusion: string | null;
+  url: string;
+  commit: string;
+  createdAt: number;
+  updatedAt: number;
+  event: string;
+}
+
+export interface Activity {
+  /** Commits de links.json, du plus récent au plus ancien. */
+  commits: CommitInfo[];
+  /** Derniers runs de la pipeline sur la branche. */
+  runs: RunInfo[];
 }
 
 export class ApiError extends Error {
@@ -66,6 +95,7 @@ export const api = {
   logout: () => post("/api/auth/logout"),
   upload: (name: string, data: string) =>
     post<{ path: string }>("/api/upload", { name, data }),
+  activity: () => request<Activity>("/api/activity"),
   load: () => request<{ data: RawLinktree; sha: string }>("/api/links"),
   save: (data: RawLinktree, sha: string) =>
     request<{ sha: string; commit: string }>("/api/links", {

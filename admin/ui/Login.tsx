@@ -1,14 +1,79 @@
 import { useEffect, useState } from "react";
-import { api, type DeviceFlow } from "./api.ts";
-import { Button } from "./fields.tsx";
+import { useQueryClient } from "@tanstack/react-query";
+import { LogIn } from "lucide-react";
+import { api, type DeviceFlow, type Info } from "./api.ts";
+
+/** Messages des retours de /api/auth/callback (`/?erreur=…`). */
+const CALLBACK_ERRORS: Record<string, string> = {
+  refus: "Connexion annulée sur GitHub.",
+  state:
+    "La connexion a expiré ou n’a pas été lancée depuis cette page : recommence.",
+  droits: "Ce compte GitHub n’a pas le droit d’écriture sur le dépôt.",
+  connexion: "GitHub n’a pas validé la connexion : recommence.",
+};
+
+/** Erreur laissée dans l'adresse par le retour de GitHub, lue une fois puis retirée de l'URL. */
+function takeCallbackError(): string | null {
+  const url = new URL(location.href);
+  const code = url.searchParams.get("erreur");
+  if (!code) return null;
+  url.searchParams.delete("erreur");
+  history.replaceState(null, "", url.pathname + url.search + url.hash);
+  return CALLBACK_ERRORS[code] ?? "La connexion a échoué.";
+}
+
+/**
+ * Connexion GitHub. Avec le Web Application Flow : un bouton, GitHub, retour
+ * automatique. Sinon (repli) : Device Flow, un code à recopier sur
+ * github.com/login/device.
+ */
+export function Login({ info }: { info: Info }) {
+  const [error] = useState(takeCallbackError);
+  return (
+    <main className="grid min-h-dvh place-items-center px-4 py-10">
+      <section className="panel grid w-full max-w-sm gap-5 p-7">
+        <div className="flex items-center gap-3">
+          <img src="/linktree.svg" alt="" className="size-10" />
+          <div>
+            <h1 className="glow font-display text-2xl leading-none font-semibold tracking-tight uppercase">
+              Linktree
+            </h1>
+            <p className="label mt-1 !text-[9.5px]">admin des liens</p>
+          </div>
+        </div>
+        <p className="text-muted text-sm">
+          Seuls les comptes GitHub avec le droit d’écriture sur{" "}
+          <code className="num text-text/85">{info.repo}</code> peuvent modifier
+          les liens.
+        </p>
+        {info.auth === "web" ? (
+          <>
+            {error && (
+              <p role="alert" className="text-bad -mt-1 text-sm">
+                {error}
+              </p>
+            )}
+            <a className="btn btn-primary !py-2" href="/api/auth/login">
+              <LogIn size={16} />
+              Se connecter avec GitHub
+            </a>
+          </>
+        ) : (
+          <DeviceLogin />
+        )}
+      </section>
+    </main>
+  );
+}
 
 type Phase =
   | { step: "idle" }
   | { step: "waiting"; flow: DeviceFlow }
   | { step: "failed"; message: string };
 
-/** Connexion GitHub « device flow » : on recopie un code sur github.com/login/device. */
-export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
+/** Repli sans secret OAuth : on recopie un code sur github.com/login/device. */
+function DeviceLogin() {
+  const qc = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ step: "idle" });
 
   async function start() {
@@ -33,12 +98,15 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
           .then((result) => {
             if (stopped || result.status === "pending") return;
             stopped = true;
-            if (result.status === "ok") return onLoggedIn();
+            if (result.status === "ok") {
+              void qc.invalidateQueries({ queryKey: ["session"] });
+              return;
+            }
             setPhase({
               step: "failed",
               message:
                 result.status === "forbidden"
-                  ? `Le compte ${result.login} n'a pas le droit d'écriture sur le dépôt.`
+                  ? `Le compte ${result.login} n’a pas le droit d’écriture sur le dépôt.`
                   : result.status === "denied"
                     ? "Connexion refusée sur GitHub."
                     : "Le code a expiré, recommence.",
@@ -52,45 +120,45 @@ export function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [flow, onLoggedIn]);
+  }, [flow, qc]);
 
+  if (phase.step === "waiting") {
+    return (
+      <div className="space-y-3 text-sm">
+        <p>
+          1. Ouvre{" "}
+          <a
+            className="text-hud underline"
+            href={phase.flow.verificationUri}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {phase.flow.verificationUri}
+          </a>
+        </p>
+        <p>2. Saisis ce code :</p>
+        <p className="num glow text-hud text-3xl font-semibold tracking-widest">
+          {phase.flow.userCode}
+        </p>
+        <p className="label pulse">En attente de la validation…</p>
+      </div>
+    );
+  }
   return (
-    <section className="rounded-2xl border border-ink-line bg-ink-soft p-6">
-      <h2 className="text-lg font-semibold">Connexion</h2>
-      <p className="text-fg/60 mt-1 text-sm">
-        Seuls les comptes GitHub avec accès en écriture au dépôt peuvent
-        modifier les liens.
-      </p>
-
-      {phase.step === "waiting" ? (
-        <div className="mt-5 space-y-3 text-sm">
-          <p>
-            1. Ouvre{" "}
-            <a
-              className="text-brand-bright underline"
-              href={phase.flow.verificationUri}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {phase.flow.verificationUri}
-            </a>
-          </p>
-          <p>2. Saisis ce code :</p>
-          <p className="font-mono text-3xl font-bold tracking-widest text-brand-bright">
-            {phase.flow.userCode}
-          </p>
-          <p className="text-fg/40">En attente de la validation…</p>
-        </div>
-      ) : (
-        <div className="mt-5">
-          {phase.step === "failed" && (
-            <p className="text-danger mb-3 text-sm">{phase.message}</p>
-          )}
-          <Button variant="primary" onClick={() => void start()}>
-            Se connecter avec GitHub
-          </Button>
-        </div>
+    <>
+      {phase.step === "failed" && (
+        <p role="alert" className="text-bad -mt-1 text-sm">
+          {phase.message}
+        </p>
       )}
-    </section>
+      <button
+        type="button"
+        className="btn btn-primary !py-2"
+        onClick={() => void start()}
+      >
+        <LogIn size={16} />
+        Se connecter avec GitHub
+      </button>
+    </>
   );
 }

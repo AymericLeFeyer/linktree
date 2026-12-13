@@ -7,7 +7,7 @@ import {
   GitHubError,
   type GitHubClient,
 } from "./github.ts";
-import type { AuthService } from "./auth.ts";
+import { newState, sameState, SESSION_MS, type AuthService } from "./auth.ts";
 import type { Publisher } from "./publisher.ts";
 
 export const LINKS_FILE = "links.json";
@@ -21,13 +21,29 @@ const MAX_LOCAL_ASSETS = 60;
 
 type Repo = Pick<
   GitHubClient,
-  "getFile" | "putFile" | "createFile" | "fileExists" | "workflowRun"
+  | "getFile"
+  | "putFile"
+  | "createFile"
+  | "fileExists"
+  | "workflowRun"
+  | "commits"
+  | "workflowRuns"
 >;
 
 export interface AppDeps {
   /** Client GitHub agissant au nom de l'utilisateur connecté (son jeton OAuth). */
   githubFor: (token: string) => Repo;
-  auth: Pick<AuthService, "startFlow" | "pollFlow" | "session" | "logout">;
+  auth: Pick<
+    AuthService,
+    | "mode"
+    | "secureCookies"
+    | "authorizeUrl"
+    | "completeWebLogin"
+    | "startFlow"
+    | "pollFlow"
+    | "session"
+    | "logout"
+  >;
   publisher: Pick<Publisher, "state" | "track">;
   info: { repo: string; branch: string; deploys: boolean };
   workflowFile: string;
@@ -35,6 +51,10 @@ export interface AppDeps {
 }
 
 const COOKIE = "linktree_admin";
+const STATE_COOKIE = "linktree_admin_oauth_state";
+const SESSION_MAX_AGE = SESSION_MS / 1000;
+/** 10 min pour aller au bout de l'autorisation sur GitHub. */
+const STATE_MAX_AGE = 600;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -42,30 +62,89 @@ const MIME: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".json": "application/json; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
 };
 
 /** Gestionnaire HTTP de l'admin : API JSON + fichiers statiques de l'interface. */
 export function createApp(deps: AppDeps) {
+  // SameSite=Lax (pas Strict) : le cookie du `state` doit accompagner le retour
+  // de GitHub, une navigation venue d'un autre site. Lax n'envoie de toute façon
+  // pas les cookies sur un POST/PUT venu d'ailleurs.
+  const cookie = (name: string, value: string, maxAge: number) =>
+    [
+      `${name}=${value}`,
+      "Path=/",
+      "HttpOnly",
+      "SameSite=Lax",
+      deps.auth.secureCookies ? "Secure" : "",
+      `Max-Age=${maxAge}`,
+    ]
+      .filter(Boolean)
+      .join("; ");
+
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
       const url = new URL(req.url ?? "/", "http://admin");
       const route = `${req.method} ${url.pathname}`;
       const sessionId = readCookie(req, COOKIE);
+      const web = deps.auth.mode === "web";
 
       switch (route) {
         case "GET /api/info":
-          return sendJson(res, 200, deps.info);
+          return sendJson(res, 200, { ...deps.info, auth: deps.auth.mode });
+        case "GET /api/auth/login": {
+          if (!web) break;
+          const state = newState();
+          return redirect(res, deps.auth.authorizeUrl(state), [
+            cookie(STATE_COOKIE, state, STATE_MAX_AGE),
+          ]);
+        }
+        case "GET /api/auth/callback": {
+          if (!web) break;
+          const clearState = cookie(STATE_COOKIE, "", 0);
+          // « Cancel » sur l'écran d'autorisation GitHub.
+          if (url.searchParams.get("error")) {
+            return redirect(res, "/?erreur=refus", [clearState]);
+          }
+          const code = url.searchParams.get("code");
+          if (
+            !code ||
+            !sameState(
+              readCookie(req, STATE_COOKIE),
+              url.searchParams.get("state"),
+            )
+          ) {
+            return redirect(res, "/?erreur=state", [clearState]);
+          }
+          try {
+            const result = await deps.auth.completeWebLogin(code);
+            if (result.status === "forbidden") {
+              return redirect(res, "/?erreur=droits", [clearState]);
+            }
+            return redirect(res, "/", [
+              clearState,
+              cookie(COOKIE, result.cookie, SESSION_MAX_AGE),
+            ]);
+          } catch (error) {
+            console.error("[auth/callback]", error);
+            return redirect(res, "/?erreur=connexion", [clearState]);
+          }
+        }
         case "POST /api/auth/device":
+          if (web) break;
           return sendJson(res, 200, await deps.auth.startFlow());
         case "POST /api/auth/poll": {
+          if (web) break;
           const body = JSON.parse(await readBody(req)) as { flowId?: unknown };
           const result = await deps.auth.pollFlow(String(body.flowId ?? ""));
           if (result.status === "ok") {
             res.setHeader(
               "Set-Cookie",
-              `${COOKIE}=${result.sessionId}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
+              cookie(COOKIE, result.cookie, SESSION_MAX_AGE),
             );
             return sendJson(res, 200, { status: "ok", login: result.login });
           }
@@ -73,13 +152,13 @@ export function createApp(deps: AppDeps) {
         }
         case "POST /api/auth/logout":
           deps.auth.logout(sessionId);
-          res.setHeader(
-            "Set-Cookie",
-            `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`,
-          );
+          res.setHeader("Set-Cookie", cookie(COOKIE, "", 0));
           return sendJson(res, 200, {});
       }
 
+      if (url.pathname.startsWith("/api/auth/")) {
+        return sendJson(res, 404, { error: "Route inconnue." });
+      }
       if (url.pathname.startsWith("/api/")) {
         const session = deps.auth.session(sessionId);
         if (!session) {
@@ -95,6 +174,15 @@ export function createApp(deps: AppDeps) {
               data: JSON.parse(file.content),
               sha: file.sha,
             });
+          }
+          case "GET /api/activity": {
+            // Lecture seule : historique de links.json et dernières pipelines,
+            // pour le centre de contrôle.
+            const [commits, runs] = await Promise.all([
+              github.commits(LINKS_FILE),
+              github.workflowRuns(deps.workflowFile),
+            ]);
+            return sendJson(res, 200, { commits, runs });
           }
           case "POST /api/upload":
             return await uploadImage(req, res, github, session.login);
@@ -309,6 +397,19 @@ async function readBody(
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+function redirect(
+  res: ServerResponse,
+  location: string,
+  cookies: string[],
+): void {
+  res.writeHead(302, {
+    Location: location,
+    "Cache-Control": "no-store",
+    "Set-Cookie": cookies,
+  });
+  res.end();
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

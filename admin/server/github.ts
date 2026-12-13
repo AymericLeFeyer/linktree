@@ -17,6 +17,24 @@ export interface WorkflowRun {
   url: string;
 }
 
+export interface CommitInfo {
+  sha: string;
+  /** Première ligne du message. */
+  message: string;
+  /** Login GitHub (ou nom git à défaut). */
+  author: string;
+  /** Epoch ms. */
+  date: number;
+  url: string;
+}
+
+export interface RunInfo extends WorkflowRun {
+  commit: string;
+  createdAt: number;
+  updatedAt: number;
+  event: string;
+}
+
 export class GitHubError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -157,6 +175,59 @@ export class GitHubClient {
           url: run.html_url,
         }
       : null;
+  }
+
+  /** Derniers commits de la branche qui touchent `path` (du plus récent au plus ancien). */
+  async commits(path: string, perPage = 100): Promise<CommitInfo[]> {
+    const res = await this.call(
+      `/commits?path=${encodeURIComponent(path)}&sha=${encodeURIComponent(this.settings.branch)}&per_page=${perPage}`,
+    );
+    const data = (await res.json()) as {
+      sha: string;
+      html_url: string;
+      commit: {
+        message: string;
+        author?: { name?: string; date?: string } | null;
+        committer?: { date?: string } | null;
+      };
+      author?: { login?: string } | null;
+    }[];
+    return (Array.isArray(data) ? data : []).map((c) => ({
+      sha: c.sha,
+      message: c.commit.message.split("\n")[0],
+      author: c.author?.login ?? c.commit.author?.name ?? "?",
+      date: Date.parse(c.commit.author?.date ?? c.commit.committer?.date ?? ""),
+      url: c.html_url,
+    }));
+  }
+
+  /** Derniers runs du workflow sur la branche (du plus récent au plus ancien). */
+  async workflowRuns(workflowFile: string, perPage = 10): Promise<RunInfo[]> {
+    const res = await this.call(
+      `/actions/workflows/${encodeURIComponent(workflowFile)}/runs?branch=${encodeURIComponent(this.settings.branch)}&per_page=${perPage}`,
+    );
+    const data = (await res.json()) as {
+      workflow_runs?: {
+        id: number;
+        status: string;
+        conclusion: string | null;
+        html_url: string;
+        head_sha: string;
+        created_at: string;
+        updated_at: string;
+        event: string;
+      }[];
+    };
+    return (data.workflow_runs ?? []).map((run) => ({
+      id: run.id,
+      status: run.status,
+      conclusion: run.conclusion,
+      url: run.html_url,
+      commit: run.head_sha,
+      createdAt: Date.parse(run.created_at),
+      updatedAt: Date.parse(run.updated_at),
+      event: run.event,
+    }));
   }
 
   private async call(path: string, init: RequestInit = {}): Promise<Response> {

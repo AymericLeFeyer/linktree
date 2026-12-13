@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
-
-const INPUT =
-  "w-full rounded-lg border border-ink-line bg-ink px-3 py-2 text-sm text-fg placeholder:text-fg/30 focus:border-brand-bright focus:outline-none";
+// Champs de formulaire de l'admin, au style Vibe Design (les champs eux-mêmes
+// prennent le style de base du thème : fond, filet, focus cyan).
+import { useId, type ReactNode } from "react";
+import { cx } from "vibe-design";
 
 export function Field({
   label,
@@ -13,10 +13,14 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="block">
-      <span className="text-fg/60 mb-1 block text-xs font-medium">{label}</span>
+    <label className="block min-w-0">
+      <span className="label mb-1.5 block !text-[9.5px]">{label}</span>
       {children}
-      {hint && <span className="text-fg/40 mt-1 block text-xs">{hint}</span>}
+      {hint && (
+        <span className="text-muted mt-1 block text-[11.5px] leading-snug">
+          {hint}
+        </span>
+      )}
     </label>
   );
 }
@@ -27,17 +31,20 @@ export function TextInput({
   value,
   onChange,
   placeholder,
+  mono,
 }: {
   label: string;
   hint?: ReactNode;
   value: string | undefined;
   onChange: (value: string) => void;
   placeholder?: string;
+  /** Police à chasse fixe (URL, dates). */
+  mono?: boolean;
 }) {
   return (
     <Field label={label} hint={hint}>
       <input
-        className={INPUT}
+        className={cx("w-full min-w-0 text-sm", mono && "num !tracking-normal")}
         value={value ?? ""}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
@@ -46,52 +53,54 @@ export function TextInput({
   );
 }
 
-export function Card({
-  title,
-  summary,
-  action,
-  collapsible = false,
-  children,
+/** Interrupteur (plutôt qu'une case à cocher). */
+export function Toggle({
+  label,
+  checked,
+  onChange,
+  color = "var(--hud)",
 }: {
-  title: string;
-  /** Résumé affiché à côté du titre quand la section est repliée. */
-  summary?: ReactNode;
-  action?: ReactNode;
-  /** Section repliable, repliée au départ. */
-  collapsible?: boolean;
-  children: ReactNode;
+  label: ReactNode;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  color?: string;
 }) {
-  const [open, setOpen] = useState(!collapsible);
+  const id = useId();
   return (
-    <section className="rounded-2xl border border-ink-line bg-ink-soft p-5">
-      <div
-        className={`flex items-center justify-between gap-3 ${open ? "mb-4" : ""}`}
+    <span className="text-text/85 inline-flex items-center gap-2.5 text-sm">
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className="border-line bg-panel-2 relative h-5 w-9 shrink-0 rounded-full border transition"
+        style={
+          checked
+            ? {
+                borderColor: color,
+                background: `color-mix(in srgb, ${color} 20%, transparent)`,
+              }
+            : undefined
+        }
       >
-        {collapsible ? (
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-          >
-            <span
-              aria-hidden
-              className={`text-fg/50 transition-transform ${open ? "rotate-90" : ""}`}
-            >
-              ▸
-            </span>
-            <h2 className="text-lg font-semibold">{title}</h2>
-            {!open && summary && (
-              <span className="text-fg/50 truncate text-sm">{summary}</span>
-            )}
-          </button>
-        ) : (
-          <h2 className="text-lg font-semibold">{title}</h2>
-        )}
-        {(open || !collapsible) && action}
-      </div>
-      {open && children}
-    </section>
+        <span
+          className="bg-faint absolute top-0.5 left-0.5 h-3.5 w-3.5 rounded-full transition-transform"
+          style={
+            checked
+              ? {
+                  transform: "translateX(16px)",
+                  background: color,
+                  boxShadow: `0 0 8px ${color}`,
+                }
+              : undefined
+          }
+        />
+      </button>
+      <label htmlFor={id} className="cursor-pointer">
+        {label}
+      </label>
+    </span>
   );
 }
 
@@ -101,17 +110,16 @@ export function Button({
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "ghost" | "danger";
 }) {
-  const styles = {
-    primary: "bg-brand text-white hover:bg-brand-deep disabled:opacity-40",
-    ghost:
-      "border border-ink-line text-fg/80 hover:border-brand hover:text-fg disabled:opacity-30",
-    danger: "border border-ink-line text-danger hover:border-danger",
-  }[variant];
   return (
     <button
       type="button"
       {...props}
-      className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed ${styles} ${props.className ?? ""}`}
+      className={cx(
+        "btn",
+        variant === "primary" && "btn-primary",
+        variant === "danger" && "text-bad hover:!border-bad/60 hover:!text-bad",
+        props.className,
+      )}
     />
   );
 }

@@ -1,6 +1,6 @@
 # Linktree AyLabs — instructions projet
 
-> Dernière mise à jour : 2026-11-13
+> Dernière mise à jour : 2026-12-13
 
 Page de liens façon linktree pour AyLabs. **React 19 + Vite 8 + TypeScript strict +
 Tailwind 4**, pas de backend ni de backoffice : les liens sont dans `links.json`,
@@ -59,12 +59,19 @@ redéploie la stack `linktree` et ne doit pas se recréer elle-même.
 ```
 admin/server/   # Node 24 SANS dépendance npm, TypeScript exécuté tel quel (type stripping)
 ├── main.ts / config.ts   # variables d'environnement
-├── auth.ts               # connexion GitHub (device flow), sessions en mémoire
+├── auth.ts               # connexion GitHub (Web Flow, repli Device Flow), cookie de session chiffré
 ├── app.ts                # routes + fichiers statiques
-├── github.ts             # API Contents (lire/commiter) + runs du workflow
+├── github.ts             # API Contents (lire/commiter), commits de links.json, runs du workflow
 ├── publisher.ts          # suit commit → pipeline GitHub → déploiement Dockhand
 └── dockhand.ts           # POST /api/stacks/<stack>/deploy
-admin/ui/       # React + Tailwind (vite.admin.config.ts → dist-admin/)
+admin/ui/       # React + Vibe Design (vite.admin.config.ts → dist-admin/)
+├── main.tsx / App.tsx    # QueryClient, routeur, écran de connexion ou admin
+├── Layout.tsx            # AppShell : Contrôle, Liens, Profil, Réseaux ; section « Publication »
+├── store.tsx / hooks.ts  # brouillon partagé par les pages, enregistrement, suivi de publication
+├── SaveBar.tsx           # barre « Enregistrer et publier », bandeau de publication
+├── Editors.tsx, fields.tsx, ImageField.tsx, platforms.ts
+├── pages/                # Control (centre de contrôle), Links, Profile, Socials
+└── control/              # analysis.ts (états, indices, testé), TreeScan.tsx (scan), format.ts
 ```
 
 Flux d'un enregistrement : l'UI valide avec `parseLinktree` (même parseur que le
@@ -77,17 +84,34 @@ il redéploie la stack `DOCKHAND_STACK` ; sinon il s'arrête à « image publié
 redéploiement manuel là-bas). `sha` = sha du blob lu : modification concurrente
 (édition à la main sur GitHub) → 409, l'utilisateur recharge.
 
-**Authentification** : GitHub _device flow_ (`auth.ts`). L'utilisateur saisit un
-code sur github.com/login/device ; le serveur n'ouvre une session (cookie
-`linktree_admin`, HttpOnly, SameSite=Strict, 12 h, en mémoire) que si le compte a
-`permissions.push` sur le dépôt. **Toutes les lectures/écritures GitHub se font
-avec le jeton OAuth de l'utilisateur** (scope `repo`) : pas de PAT dans la
-configuration, commits attribués à la personne, et GitHub reste juge des droits.
-Pas de secret ni d'URL de callback : l'OAuth App n'a besoin que du Client ID
-(public), avec « Enable Device Flow » coché. L'admin est de toute façon derrière
-un VPN. Redémarrage du conteneur = reconnexion.
+**Authentification** (`auth.ts`) : deux modes, choisis au démarrage.
+_Web Application Flow_ si `GITHUB_CLIENT_SECRET` **et** `APP_URL` sont
+définis (comme AyLabs Content Studio) : `GET /api/auth/login` pose un `state`
+aléatoire dans un cookie éphémère (`linktree_admin_oauth_state`, 10 min) et
+redirige vers GitHub ; `GET /api/auth/callback` compare le `state` en temps
+constant, échange le code avec le secret, puis redirige vers `/` (ou
+`/?erreur=refus|state|droits|connexion`, message affiché par `Login.tsx`).
+Sinon, repli _Device Flow_ (`POST /api/auth/device` + `/api/auth/poll`) : le
+code à saisir sur github.com/login/device. Dans les deux cas, une session
+n'est ouverte que si le compte a `permissions.push` sur le dépôt. La session
+n'est pas en mémoire : elle est **chiffrée en AES-256-GCM dans le cookie**
+`linktree_admin` (HttpOnly, SameSite=Lax, `Secure` si Web Flow en https, 8 h).
+Clé : `SESSION_SECRET` (SHA-256), sinon HKDF du secret OAuth (les sessions
+survivent au redémarrage), sinon aléatoire (Device Flow sans secret :
+redémarrage = reconnexion). Déconnexion = cookie effacé + cookie mis en liste
+noire en mémoire. **Toutes les lectures/écritures GitHub se font avec le jeton
+OAuth de l'utilisateur** (scope `repo`) : pas de PAT dans la configuration,
+commits attribués à la personne, et GitHub reste juge des droits. Le jeton
+n'est jamais renvoyé au navigateur. `GET /api/info` indique le mode (`auth`).
+OAuth App : Authorization callback URL = `<APP_URL>/api/auth/callback`
+(prod : `https://linktree-admin.lefeyer.fr/api/auth/callback`).
 
-Variables : `GITHUB_CLIENT_ID` (obligatoire), `GITHUB_REPO`, `GITHUB_BRANCH`,
+`GET /api/activity` (lecture seule, session requise) : 100 derniers commits
+de `links.json` et 10 derniers runs de `release.yml` sur la branche, pour le
+centre de contrôle (fraîcheur, régularité, état de la publication).
+
+Variables : `GITHUB_CLIENT_ID` (obligatoire), `GITHUB_CLIENT_SECRET`,
+`APP_URL`, `SESSION_SECRET` (facultatives, voir ci-dessus), `GITHUB_REPO`, `GITHUB_BRANCH`,
 `GITHUB_WORKFLOW`, `PORT`, et facultatives `DOCKHAND_URL` / `DOCKHAND_STACK`
 (`linktree`) / `DOCKHAND_ENV` (`1`). Dev : `npm run dev:admin-api` (lit `.env`) +
 `npm run dev:admin` (Vite sur 5174, proxy `/api`).
@@ -106,14 +130,21 @@ Points d'attention :
   **séparé** de celui de `links.json` (un run de pipeline de plus, annulé par le
   suivant grâce à la concurrence du workflow). Une image téléversée mais jamais
   référencée reste dans le dépôt.
-- **Thème** : clair/sombre via `data-theme` sur `<html>` (script inline dans
-  `index.html` contre le flash, puis `theme.ts`). Défaut « système »
-  (`prefers-color-scheme`, suivi en direct), bouton de bascule système → clair →
-  sombre, choix en `localStorage`. Les couleurs passent par les jetons
-  sémantiques de `index.css` (`fg`, `ink*`, `danger`, `warn`, `ok`) : ne pas
-  réintroduire `text-white` ni de palette Tailwind en dur.
-- Profil et Réseaux sont repliables (`Card collapsible`, repliés au départ,
-  résumé affiché dans l'en-tête).
+- **Design** : Vibe Design (`vibe-design`, tarball de release GitHub en
+  devDependency ; `vibeDesign({ app: "linktree-admin", themeKey:
+"linktree-admin-theme" })` dans `vite.admin.config.ts`, la clé du thème est
+  celle d'avant). Couleurs de données seulement dans `admin/ui/index.css`
+  (`--c-link`, `--c-temp`, `--c-social`, `--c-featured`) ; les états passent
+  par `--good`/`--warn`/`--bad`. Ne pas réintroduire l'ancienne charte
+  (Figtree, `ink*`) dans l'admin : elle reste celle du **site public** (`src/`).
+- **Centre de contrôle** : il montre `links.json` **tel qu'il est sur GitHub**
+  (pas le brouillon). Indices (`control/analysis.ts`) : fraîcheur = 100 ×
+  0,5^(jours depuis le dernier commit ÷ 30) ; santé = moyenne par lien (1,
+  expiré/date illisible 0, sans image −0,5, fin < 7 j −0,25) ; régularité = part
+  des 12 dernières semaines avec un commit de `links.json`.
+- **Favicon** : `admin/ui/public/linktree.svg` (servi à `/linktree.svg`, utilisé
+  par le tableau de bord Glance) et `apple-touch-icon.png` (180 px, rendu depuis
+  le SVG). Le site public garde `/logo-blue.png`.
 - Le suivi de déploiement est en mémoire : un redémarrage de l'admin pendant la
   pipeline perd le suivi (le site, lui, sera simplement à redéployer à la main).
 
@@ -292,7 +323,7 @@ cassée (`onError`) → monogramme de l'initiale.
 ## Commandes
 
 `npm run dev` · `npm run build` (`tsc -b && vite build`) · `npm test` (vitest,
-73 tests) · `npm run lint` · `npm run format` / `format:check` · `npm run check`
+98 tests) · `npm run lint` · `npm run format` / `format:check` · `npm run check`
 (tout, comme la CI) · `npm run dev:admin` / `build:admin` / `start:admin` (admin).
 
 ## Points d'attention

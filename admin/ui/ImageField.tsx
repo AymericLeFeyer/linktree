@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
+import { Upload } from "lucide-react";
 import { api, ApiError } from "./api.ts";
 import { Button, Field } from "./fields.tsx";
 import { prepareImage } from "./image.ts";
@@ -44,30 +45,36 @@ export function ImageField({
   return (
     <Field
       label={label}
-      hint={error ? <span className="text-danger">{error}</span> : hint}
+      hint={error ? <span className="text-bad">{error}</span> : hint}
     >
       <div className="flex gap-2">
         {preview && (
           <img
             src={preview}
             alt=""
-            className="h-9 w-9 shrink-0 rounded-lg border border-ink-line object-cover"
+            className="border-line h-9 w-9 shrink-0 rounded-md border object-cover"
             onError={(event) => (event.currentTarget.style.display = "none")}
           />
         )}
         <input
-          className="text-fg placeholder:text-fg/30 w-full min-w-0 rounded-lg border border-ink-line bg-ink px-3 py-2 text-sm focus:border-brand-bright focus:outline-none"
+          className="num w-full min-w-0 text-sm !tracking-normal"
           value={value ?? ""}
           onChange={(event) => onChange(event.target.value)}
         />
         <Button
+          className="shrink-0"
           disabled={busy}
+          aria-label="Téléverser une image"
+          title="Téléverser une image (réduite et convertie en WebP)"
           onClick={(event) => {
             event.preventDefault();
             input.current?.click();
           }}
         >
-          {busy ? "Envoi…" : "Téléverser"}
+          <Upload size={14} />
+          <span className="hidden sm:inline">
+            {busy ? "Envoi…" : "Téléverser"}
+          </span>
         </Button>
         <input
           ref={input}
