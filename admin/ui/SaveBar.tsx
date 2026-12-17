@@ -12,7 +12,7 @@ export function SaveBar() {
   const shown = [...errors, ...saveErrors];
   if (!dirty && shown.length === 0 && !saving) return null;
   return (
-    <div className="fixed inset-x-0 bottom-[calc(3.6rem+env(safe-area-inset-bottom))] z-20 px-3 md:bottom-0 md:left-56 md:px-8 md:pb-4">
+    <div className="fixed inset-x-0 bottom-[calc(3.6rem+env(safe-area-inset-bottom))] z-20 px-3 md:bottom-0 md:left-(--vibe-side) md:px-8 md:pb-4">
       <div className="hud-pop mx-auto max-w-[1400px] p-3 [--origin:bottom_center]">
         {shown.length > 0 && (
           <ul className="text-bad marker:text-bad mb-2.5 max-h-28 list-[square] space-y-0.5 overflow-auto pl-5 text-[12px]">
